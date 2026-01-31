@@ -1,0 +1,1683 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>현빈이 때리기 게임</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.70.0/dist/phaser.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+        }
+
+        #game-container {
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container"></div>
+    
+    <script>
+        // ========================================
+        // 게임 데이터 & 설정
+        // ========================================
+
+        // 아이템 등급별 스탯
+        const ITEM_STATS = {
+            sword: [
+                { tier: 1, power: 10, color: 0x9b59b6, name: '일반' },      // 보라색
+                { tier: 2, power: 29, color: 0x191970, name: '희귀' },      // 남색 (midnight blue)
+                { tier: 3, power: 74, color: 0x87ceeb, name: '레어' },      // 하늘색 (sky blue)
+                { tier: 4, power: 170, color: 0x2ecc71, name: '에픽' },      // 초록색
+                { tier: 5, power: 300, color: 0x1abc9c, name: '전설' },     // 연두색
+            ]
+        };
+
+        // 몬스터 등급별 스탯
+        const MONSTER_STATS = [
+            { tier: 1, hp: 30, power: 10, color: 0x9b59b6, name: '일반', size: 15 },      // 보라색
+            { tier: 2, hp: 150, power: 30, color: 0x191970, name: '희귀', size: 20 },     // 남색 (midnight blue)
+            { tier: 3, hp: 540, power: 90, color: 0x87ceeb, name: '레어', size: 30 },     // 하늘색 (sky blue)
+            { tier: 4, hp: 1890, power: 270, color: 0x2ecc71, name: '에픽', size: 40 },   // 초록색
+            { tier: 5, hp: 6480, power: 810, color: 0x1abc9c, name: '전설', size: 50 },   // 연두색
+        ];
+
+        // 드롭 확률 테이블
+        const DROP_RATES = {
+            1: [
+                { tier: 0, rate: 0.5 },
+                { tier: 1, rate: 0.5 }
+            ],
+            2: [
+                { tier: 1, rate: 0.6 },
+                { tier: 2, rate: 0.4 }
+            ],
+            3: [
+                { tier: 1, rate: 0.2 },
+                { tier: 2, rate: 0.6 },
+                { tier: 3, rate: 0.2 }
+            ],
+            4: [
+                { tier: 1, rate: 0.1 },
+                { tier: 2, rate: 0.4 },
+                { tier: 3, rate: 0.4 },
+                { tier: 4, rate: 0.1 }
+            ],
+            5: [
+                { tier: 2, rate: 0.2 },
+                { tier: 3, rate: 0.3 },
+                { tier: 4, rate: 0.45 },
+                { tier: 5, rate: 0.05 }
+            ]
+        };
+
+        // 합성 성공 확률
+        const SYNTHESIS_RATES = {
+            1: 0.50,  // 일반->희귀: 50%
+            2: 0.30,  // 희귀->레어: 30%
+            3: 0.15,  // 레어->에픽: 15%
+            4: 0.05   // 에픽->전설: 5%
+        };
+
+        // 웨이브별 몬스터 생성 확률
+        const WAVE_SPAWN_RATES = {
+            1: [{ tier: 1, rate: 1.0 }],
+            2: [{ tier: 1, rate: 0.8 }, { tier: 2, rate: 0.2 }],
+            3: [{ tier: 1, rate: 0.6 }, { tier: 2, rate: 0.4 }],
+            4: [{ tier: 1, rate: 0.5 }, { tier: 2, rate: 0.4 }, { tier: 3, rate: 0.1 }],
+            5: [{ tier: 1, rate: 0.3 }, { tier: 2, rate: 0.5 }, { tier: 3, rate: 0.2 }],
+            6: [{ tier: 1, rate: 0.1 }, { tier: 2, rate: 0.5 }, { tier: 3, rate: 0.4 }],
+            7: [{ tier: 2, rate: 0.4 }, { tier: 3, rate: 0.5 }, { tier: 4, rate: 0.1 }],
+            8: [{ tier: 2, rate: 0.3 }, { tier: 3, rate: 0.5 }, { tier: 4, rate: 0.2 }],
+            9: [{ tier: 2, rate: 0.2 }, { tier: 3, rate: 0.4 }, { tier: 4, rate: 0.4 }],
+            10: [{ tier: 2, rate: 0.1 }, { tier: 3, rate: 0.3 }, { tier: 4, rate: 0.5 }, { tier: 5, rate: 0.1 }],
+        };
+
+        function getWaveSpawnRate(wave) {
+            if (wave <= 10) {
+                return WAVE_SPAWN_RATES[wave];
+            } else if (wave <= 15) {
+                return [
+                    { tier: 3, rate: 0.2 },
+                    { tier: 4, rate: 0.5 },
+                    { tier: 5, rate: 0.3 }
+                ];
+            } else {
+                return [
+                    { tier: 4, rate: 0.4 },
+                    { tier: 5, rate: 0.6 }
+                ];
+            }
+        }
+
+        function selectTierByRate(rates) {
+            const rand = Math.random();
+            let cumulative = 0;
+            
+            for (let i = 0; i < rates.length; i++) {
+                cumulative += rates[i].rate;
+                if (rand <= cumulative) {
+                    return rates[i].tier;
+                }
+            }
+            
+            return rates[rates.length - 1].tier;
+        }
+
+        // 게임 데이터 저장소
+        let gameData = {
+            inventory: [],
+            equipped: {
+                sword: null
+            },
+            highestWave: 0,
+            showController: false,
+            devMode: false
+        };
+
+        function loadGameData() {
+            const saved = localStorage.getItem('roguelikeGameData');
+            if (saved) {
+                try {
+                    gameData = JSON.parse(saved);
+                    if (gameData.showController === undefined) {
+                        gameData.showController = false;
+                    }
+                    if (gameData.devMode === undefined) {
+                        gameData.devMode = false;
+                    }
+                } catch (e) {
+                    console.log('데이터 로드 실패, 초기화합니다');
+                }
+            }
+            
+            // 처음 시작 시 일반 검 지급
+            if (!gameData.equipped.sword && gameData.inventory.length === 0) {
+                gameData.equipped.sword = 1;
+                saveGameData();
+            }
+        }
+
+        function saveGameData() {
+            localStorage.setItem('roguelikeGameData', JSON.stringify(gameData));
+        }
+
+        loadGameData();
+
+        // ========================================
+        // 메인 화면 Scene
+        // ========================================
+
+        class MainScene extends Phaser.Scene {
+            constructor() {
+                super({ key: 'MainScene' });
+            }
+
+            create() {
+                const { width, height } = this.scale;
+
+                // 합성 진행 중 플래그 초기화
+                this.isSynthesizing = false;
+
+                // 배경
+                this.add.rectangle(width / 2, height / 2, width, height, 0x0f0f1e);
+                
+                // 제목
+                this.add.text(width / 2, height * 0.125, '⚔️ 현빈이 때리기 게임 ⚔️', {
+                    fontSize: '36px',
+                    fill: '#fff',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5);
+
+                // 캐릭터 표시
+                this.add.text(width / 2, height * 0.25, '👤 내 캐릭터', {
+                    fontSize: '24px',
+                    fill: '#fff',
+                    padding: { top: 6 }
+                }).setOrigin(0.5);
+                
+                this.add.circle(width / 2, height * 0.3375, 30, 0xffffff);
+                
+                this.showEquippedItems();
+                this.createButtons();
+
+                // 최고 웨이브 표시
+                this.add.text(width / 2, height * 0.9, `최고 기록: Wave ${gameData.highestWave}`, {
+                    fontSize: '18px',
+                    fill: '#ffaa00'
+                }).setOrigin(0.5);
+
+                this.createControllerToggle();
+                this.createDevButton();
+
+                // 리사이즈 대응
+                this.scale.on('resize', this.handleResize, this);
+            }
+
+            handleResize(gameSize) {
+                const { width, height } = gameSize;
+                // 필요시 UI 재배치
+            }
+
+            createDevButton() {
+                const { width, height } = this.scale;
+                
+                const devBtn = this.add.text(width - 50, height - 20, '🔧', {
+                    fontSize: '24px',
+                    fill: gameData.devMode ? '#00ff00' : '#666666'
+                }).setOrigin(1, 1).setInteractive({ useHandCursor: true });
+
+                let devPanel = null;
+
+                devBtn.on('pointerdown', () => {
+                    if (devPanel) {
+                        devPanel.bg.destroy();
+                        devPanel.titleText.destroy();
+                        devPanel.inputText.destroy();
+                        devPanel.inputBox.destroy();
+                        devPanel.submitBtn.destroy();
+                        devPanel.submitText.destroy();
+                        devPanel.closeBtn.destroy();
+                        devPanel.closeText.destroy();
+                        if (devPanel.toggleBtn) {
+                            devPanel.toggleBtn.destroy();
+                            devPanel.toggleText.destroy();
+                        }
+                        devPanel = null;
+                        return;
+                    }
+
+                    const bg = this.add.rectangle(width / 2, height / 2, 400, 300, 0x000000, 0.95);
+                    bg.setStrokeStyle(3, 0x00ff00);
+
+                    const titleText = this.add.text(width / 2, height / 2 - 120, '🔧 개발자 인증', {
+                        fontSize: '24px',
+                        fill: '#00ff00',
+                        fontStyle: 'bold'
+                    }).setOrigin(0.5);
+
+                    const inputBox = this.add.rectangle(width / 2, height / 2 - 50, 300, 40, 0x333333);
+                    inputBox.setStrokeStyle(2, 0x00ff00);
+
+                    const inputText = this.add.text(width / 2, height / 2 - 50, '여기를 클릭하세요', {
+                        fontSize: '16px',
+                        fill: '#888888'
+                    }).setOrigin(0.5);
+
+                    inputBox.setInteractive({ useHandCursor: true });
+
+                    let userInput = '';
+
+                    inputBox.on('pointerdown', () => {
+                        const answer = prompt('개발자 인증:');
+                        if (answer !== null) {
+                            userInput = answer;
+                            if (userInput === '하현빈바보') {
+                                inputText.setText('✅ 인증 성공!');
+                                inputText.setColor('#00ff00');
+
+                                if (!devPanel.toggleBtn) {
+                                    const toggleBtn = this.add.rectangle(width / 2, height / 2 + 20, 200, 50, gameData.devMode ? 0xff0000 : 0x00ff00)
+                                        .setInteractive({ useHandCursor: true });
+
+                                    const toggleText = this.add.text(width / 2, height / 2 + 20, 
+                                        gameData.devMode ? 'DEV 모드 OFF' : 'DEV 모드 ON', {
+                                        fontSize: '20px',
+                                        fill: '#fff',
+                                        fontStyle: 'bold'
+                                    }).setOrigin(0.5);
+
+                                    toggleBtn.on('pointerdown', () => {
+                                        gameData.devMode = !gameData.devMode;
+                                        saveGameData();
+                                        devBtn.setColor(gameData.devMode ? '#00ff00' : '#666666');
+                                        
+                                        toggleBtn.setFillStyle(gameData.devMode ? 0xff0000 : 0x00ff00);
+                                        toggleText.setText(gameData.devMode ? 'DEV 모드 OFF' : 'DEV 모드 ON');
+                                        
+                                        inputText.setText(gameData.devMode ? '✅ DEV 모드 활성화!' : '⚠️ DEV 모드 비활성화');
+                                        inputText.setColor(gameData.devMode ? '#00ff00' : '#ffaa00');
+                                    });
+
+                                    devPanel.toggleBtn = toggleBtn;
+                                    devPanel.toggleText = toggleText;
+                                }
+                            } else if (userInput !== '') {
+                                inputText.setText('❌ 인증 실패!');
+                                inputText.setColor('#ff0000');
+                                
+                                if (devPanel.toggleBtn) {
+                                    devPanel.toggleBtn.destroy();
+                                    devPanel.toggleText.destroy();
+                                    devPanel.toggleBtn = null;
+                                    devPanel.toggleText = null;
+                                }
+                            }
+                        }
+                    });
+
+                    const closeBtn = this.add.rectangle(width / 2, height / 2 + 100, 120, 40, 0x666666)
+                        .setInteractive({ useHandCursor: true });
+                    
+                    const closeText = this.add.text(width / 2, height / 2 + 100, '닫기', {
+                        fontSize: '18px',
+                        fill: '#fff'
+                    }).setOrigin(0.5);
+
+                    closeBtn.on('pointerdown', () => {
+                        bg.destroy();
+                        titleText.destroy();
+                        inputText.destroy();
+                        inputBox.destroy();
+                        closeBtn.destroy();
+                        closeText.destroy();
+                        if (devPanel.toggleBtn) {
+                            devPanel.toggleBtn.destroy();
+                            devPanel.toggleText.destroy();
+                        }
+                        devPanel = null;
+                    });
+
+                    devPanel = {
+                        bg,
+                        titleText,
+                        inputText,
+                        inputBox,
+                        closeBtn,
+                        closeText,
+                        toggleBtn: null,
+                        toggleText: null
+                    };
+                });
+            }
+
+            createButtons() {
+                const { width, height } = this.scale;
+
+                // 게임 시작 버튼
+                const playBtn = this.add.rectangle(width / 2, height * 0.65, 250, 60, 0x00ff00)
+                    .setInteractive({ useHandCursor: true });
+                this.add.text(width / 2, height * 0.65, '게임 시작', {
+                    fontSize: '28px',
+                    fill: '#000'
+                }).setOrigin(0.5);
+                
+                playBtn.on('pointerdown', () => {
+                    this.scene.start('PlayScene');
+                });
+
+                // 인벤토리 버튼
+                const inventoryBtn = this.add.rectangle(width / 2 - 300, height * 0.65, 200, 50, 0x0088ff)
+                    .setInteractive({ useHandCursor: true });
+                this.add.text(width / 2 - 300, height * 0.65, '인벤토리', {
+                    fontSize: '24px',
+                    fill: '#fff'
+                }).setOrigin(0.5);
+
+                inventoryBtn.on('pointerdown', () => {
+                    this.openInventory();
+                });
+
+                // 합성 버튼
+                const synthesisBtn = this.add.rectangle(width / 2 + 300, height * 0.65, 200, 50, 0xff00ff)
+                    .setInteractive({ useHandCursor: true });
+                this.add.text(width / 2 + 300, height * 0.65, '합성', {
+                    fontSize: '24px',
+                    fill: '#fff'
+                }).setOrigin(0.5);
+
+                synthesisBtn.on('pointerdown', () => {
+                    this.openSynthesis();
+                });
+            }
+
+            createControllerToggle() {
+                const { width, height } = this.scale;
+
+                const toggleBtn = this.add.rectangle(width / 2, height * 0.775, 250, 40, gameData.showController ? 0x00ff00 : 0xff0000)
+                    .setInteractive({ useHandCursor: true });
+                
+                const toggleText = this.add.text(width / 2, height * 0.775, 
+                    `모바일 컨트롤러: ${gameData.showController ? 'ON' : 'OFF'}`, {
+                    fontSize: '18px',
+                    fill: '#fff'
+                }).setOrigin(0.5);
+
+                toggleBtn.on('pointerdown', () => {
+                    gameData.showController = !gameData.showController;
+                    saveGameData();
+                    toggleBtn.setFillStyle(gameData.showController ? 0x00ff00 : 0xff0000);
+                    toggleText.setText(`모바일 컨트롤러: ${gameData.showController ? 'ON' : 'OFF'}`);
+                });
+            }
+
+            showEquippedItems() {
+                const { width, height } = this.scale;
+                
+                const sword = gameData.equipped.sword;
+                const swordText = sword ? ITEM_STATS.sword[sword - 1].name : '없음';
+                const swordColor = sword ? '#' + ITEM_STATS.sword[sword - 1].color.toString(16).padStart(6, '0') : '#888888';
+                this.add.text(width / 2, height * 0.475, `⚔️ 장착: ${swordText}`, {
+                    fontSize: '22px',
+                    fill: swordColor,
+                    fontStyle: 'bold'
+                }).setOrigin(0.5);
+            }
+
+            calculateStats() {
+                let power = 0; // 기본 데미지 0
+
+                if (gameData.equipped.sword) {
+                    power += ITEM_STATS.sword[gameData.equipped.sword - 1].power;
+                }
+
+                return { power };
+            }
+
+            openInventory() {
+                const { width, height } = this.scale;
+
+                this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.8);
+                this.add.rectangle(width / 2, height / 2, 900, 650, 0x1a1a2e);
+                
+                this.add.text(width / 2, 100, '📦 인벤토리', {
+                    fontSize: '28px',
+                    fill: '#fff',
+                    padding: { top: 7 }
+                }).setOrigin(0.5);
+
+                this.add.text(width / 2, 150, '아이템을 클릭하여 장착', {
+                    fontSize: '16px',
+                    fill: '#aaa',
+                    padding: { top: 4 }
+                }).setOrigin(0.5);
+
+                const grouped = {};
+                gameData.inventory.forEach(item => {
+                    const key = item.tier;
+                    if (!grouped[key]) {
+                        grouped[key] = [];
+                    }
+                    grouped[key].push(item);
+                });
+
+                let x = 250;
+                let y = 220;
+                const itemsPerRow = 6;
+                let index = 0;
+
+                let activeTooltip = null;
+
+                Object.keys(grouped).forEach(tier => {
+                    const items = grouped[tier];
+                    const count = items.length;
+                    const itemData = ITEM_STATS.sword[tier - 1];
+
+                    const box = this.add.rectangle(x, y, 80, 80, itemData.color)
+                        .setInteractive({ useHandCursor: true });
+
+                    this.add.text(x, y - 18, '⚔️', {
+                        fontSize: '24px'
+                    }).setOrigin(0.5);
+
+                    this.add.text(x, y + 5, itemData.name, {
+                        fontSize: '14px',
+                        fill: '#fff'
+                    }).setOrigin(0.5);
+
+                    this.add.text(x, y + 25, `x${count}`, {
+                        fontSize: '14px',
+                        fill: '#ffff00'
+                    }).setOrigin(0.5);
+
+                    box.on('pointerover', () => {
+                        if (activeTooltip) {
+                            activeTooltip.bg.destroy();
+                            activeTooltip.text.destroy();
+                        }
+
+                        const tooltipBg = this.add.rectangle(x, y - 60, 100, 30, 0x000000, 0.9);
+                        const tooltipText = this.add.text(x, y - 60, `데미지: +${itemData.power}`, {
+                            fontSize: '14px',
+                            fill: '#ffff00',
+                            fontStyle: 'bold'
+                        }).setOrigin(0.5);
+
+                        activeTooltip = { bg: tooltipBg, text: tooltipText };
+                    });
+
+                    box.on('pointerout', () => {
+                        if (activeTooltip) {
+                            activeTooltip.bg.destroy();
+                            activeTooltip.text.destroy();
+                            activeTooltip = null;
+                        }
+                    });
+
+                    box.on('pointerdown', () => {
+                        const realIndex = gameData.inventory.findIndex(i => i.tier == tier);
+                        this.equipItem(gameData.inventory[realIndex], realIndex);
+                        this.scene.restart();
+                    });
+
+                    x += 100;
+                    index++;
+                    if (index % itemsPerRow === 0) {
+                        x = 250;
+                        y += 100;
+                    }
+                });
+
+                const closeBtn = this.add.rectangle(width / 2, 680, 150, 40, 0xff0000)
+                    .setInteractive({ useHandCursor: true });
+                this.add.text(width / 2, 680, '닫기', {
+                    fontSize: '20px',
+                    fill: '#fff'
+                }).setOrigin(0.5);
+
+                closeBtn.on('pointerdown', () => {
+                    this.scene.restart();
+                });
+            }
+
+            equipItem(item, inventoryIndex) {
+                if (item.type === 'sword') {
+                    if (gameData.equipped.sword) {
+                        gameData.inventory.push({ type: 'sword', tier: gameData.equipped.sword });
+                    }
+                    gameData.equipped.sword = item.tier;
+                    gameData.inventory.splice(inventoryIndex, 1);
+                }
+                saveGameData();
+            }
+
+            openSynthesis() {
+                const { width, height } = this.scale;
+
+                // 배경
+                const bg = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.8);
+                const panel = this.add.rectangle(width / 2, height / 2, 1000, 700, 0x1a1a2e);
+                
+                // 제목
+                this.add.text(width / 2, 80, '🔮 아이템 합성', {
+                    fontSize: '32px',
+                    fill: '#fff',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5);
+
+                // 중앙 구분선
+                this.add.line(0, 0, width / 2, 150, width / 2, 680, 0x444444, 0.5)
+                    .setOrigin(0);
+
+                // 왼쪽 제목
+                this.add.text(width / 2 - 250, 150, '아이템 선택', {
+                    fontSize: '20px',
+                    fill: '#aaa'
+                }).setOrigin(0.5);
+
+                // 오른쪽 제목
+                const rightTitle = this.add.text(width / 2 + 250, 150, '합성 미리보기', {
+                    fontSize: '20px',
+                    fill: '#aaa'
+                }).setOrigin(0.5);
+
+                // 확률 표시 텍스트 (동적으로 업데이트)
+                const probabilityText = this.add.text(width / 2 + 250, 200, '', {
+                    fontSize: '16px',
+                    fill: '#ffaa00',
+                    fontStyle: 'bold'
+                }).setOrigin(0.5);
+
+                // 인벤토리 아이템 개수 세기
+                const itemCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+                gameData.inventory.forEach(item => {
+                    if (item.tier >= 1 && item.tier <= 5) {
+                        itemCounts[item.tier]++;
+                    }
+                });
+
+                // 선택 상태 관리
+                let selectedTier = null; // 현재 선택된 티어
+                let previewItems = [];
+                let synthesisBtn = null;
+                let synthesisBtnText = null;
+                let slotBoxes = {}; // 슬롯 박스 참조
+
+                // 오른쪽 패널 초기화 함수
+                const clearRightPanel = () => {
+                    previewItems.forEach(item => {
+                        if (item.graphic) item.graphic.destroy();
+                        if (item.text) item.text.destroy();
+                        if (item.countText) item.countText.destroy();
+                    });
+                    previewItems = [];
+                    if (synthesisBtn) {
+                        synthesisBtn.destroy();
+                        synthesisBtnText.destroy();
+                        synthesisBtn = null;
+                        synthesisBtnText = null;
+                    }
+                    probabilityText.setText('');
+                };
+
+                // 오른쪽 프리뷰 업데이트 함수
+                const updateRightPanel = (tier) => {
+                    clearRightPanel();
+                    
+                    selectedTier = tier;
+
+                    // 확률 표시
+                    const baseRate = SYNTHESIS_RATES[tier];
+                    probabilityText.setText(`성공 확률: ${(baseRate * 100).toFixed(0)}%`);
+
+                    // 오른쪽에 5개 검 일렬 배치
+                    const itemData = ITEM_STATS.sword[tier - 1];
+                    const spacing = 80;
+                    const startX = width / 2 + 100;
+                    const previewY = 400;
+
+                    for (let i = 0; i < 5; i++) {
+                        const swordGraphic = this.add.rectangle(
+                            startX + i * spacing, 
+                            previewY, 
+                            30, 
+                            8, 
+                            itemData.color
+                        );
+                        swordGraphic.setRotation(0.785);
+
+                        const swordText = this.add.text(
+                            startX + i * spacing,
+                            previewY - 30,
+                            '⚔️',
+                            { fontSize: '24px' }
+                        ).setOrigin(0.5);
+
+                        previewItems.push({ 
+                            graphic: swordGraphic, 
+                            text: swordText,
+                            x: startX + i * spacing,
+                            y: previewY,
+                            tier: tier
+                        });
+                    }
+
+                    // 합성 버튼
+                    synthesisBtn = this.add.rectangle(width / 2 + 250, 550, 300, 60, 0xff6600)
+                        .setInteractive({ useHandCursor: true });
+                    synthesisBtn.setStrokeStyle(3, 0xffaa00);
+                    
+                    synthesisBtnText = this.add.text(width / 2 + 250, 550, '🔥 합성 시작!', {
+                        fontSize: '24px',
+                        fill: '#fff',
+                        fontStyle: 'bold'
+                    }).setOrigin(0.5);
+
+                    synthesisBtn.on('pointerdown', () => {
+                        this.performSynthesis(tier, previewItems, slotBoxes[tier]);
+                    });
+                };
+
+                let leftY = 220;
+
+                // 왼쪽: 5개 등급 슬롯 (고정) - 레전더리 포함
+                for (let tier = 1; tier <= 5; tier++) {
+                    const count = itemCounts[tier];
+                    
+                    // 0개면 칸 비우기
+                    if (count === 0) {
+                        leftY += 80;
+                        continue;
+                    }
+
+                    const itemData = ITEM_STATS.sword[tier - 1];
+                    const canSynthesize = count >= 5 && tier < 5; // 레전더리는 합성 불가
+
+                    const boxColor = canSynthesize ? itemData.color : 0x555555;
+                    const textColor = canSynthesize ? '#fff' : '#888888';
+                    
+                    const itemBox = this.add.rectangle(width / 2 - 250, leftY, 400, 60, boxColor, 0.3);
+                    itemBox.setStrokeStyle(2, boxColor);
+                    
+                    if (canSynthesize) {
+                        itemBox.setInteractive({ useHandCursor: true });
+                    }
+                    
+                    const itemText = this.add.text(width / 2 - 250, leftY, `⚔️ ${itemData.name} x${count}`, {
+                        fontSize: '18px',
+                        fill: textColor,
+                        fontStyle: 'bold'
+                    }).setOrigin(0.5);
+
+                    slotBoxes[tier] = { box: itemBox, text: itemText, currentCount: count, originalCount: count };
+
+                    if (canSynthesize) {
+                        itemBox.on('pointerdown', () => {
+                            // 이미 선택되어 있으면 무시
+                            if (selectedTier !== null) return;
+                            
+                            // 5개 차감
+                            slotBoxes[tier].currentCount -= 5;
+                            slotBoxes[tier].text.setText(`⚔️ ${itemData.name} x${slotBoxes[tier].currentCount}`);
+                            
+                            // 5개 미만이면 비활성화
+                            if (slotBoxes[tier].currentCount < 5) {
+                                slotBoxes[tier].text.setColor('#888888');
+                                slotBoxes[tier].box.setFillStyle(0x555555, 0.3);
+                                slotBoxes[tier].box.setStrokeStyle(2, 0x555555);
+                                slotBoxes[tier].box.disableInteractive();
+                            }
+                            
+                            // 오른쪽에 5개 표시
+                            updateRightPanel(tier);
+                        });
+                    }
+
+                    leftY += 80;
+                }
+
+                // 닫기 버튼
+                const closeBtn = this.add.rectangle(width / 2, 730, 150, 40, 0xff0000)
+                    .setInteractive({ useHandCursor: true });
+                this.add.text(width / 2, 730, '닫기', {
+                    fontSize: '20px',
+                    fill: '#fff'
+                }).setOrigin(0.5);
+
+                closeBtn.on('pointerdown', () => {
+                    this.scene.restart();
+                });
+            }
+
+            performSynthesis(tier, previewItems, slotBox) {
+                if (this.isSynthesizing) return;
+                this.isSynthesizing = true;
+
+                // 인벤토리에서는 제거하지 않음 (이미 UI에서 차감됨)
+                // 성공/실패 판정
+                const baseRate = SYNTHESIS_RATES[tier];
+                const isSuccess = Math.random() < baseRate;
+
+                // 애니메이션 시작
+                this.animateSynthesis(tier, isSuccess, previewItems, slotBox);
+            }
+
+            animateSynthesis(tier, isSuccess, previewItems, slotBox) {
+                const itemData = ITEM_STATS.sword[tier - 1];
+                const nextTierData = ITEM_STATS.sword[tier];
+                const { width, height } = this.scale;
+                
+                // 5개 검만 사용
+                const swordItems = previewItems.filter(item => item.graphic);
+                const centerX = swordItems[2].x;
+                const centerY = swordItems[2].y;
+                const radius = 60;
+
+                // 원형 배치
+                swordItems.forEach((item, index) => {
+                    const angle = (Math.PI * 2 / 5) * index;
+                    
+                    this.tweens.add({
+                        targets: [item.graphic, item.text],
+                        x: centerX + Math.cos(angle) * radius,
+                        y: centerY + Math.sin(angle) * radius,
+                        duration: 500,
+                        ease: 'Power2'
+                    });
+                });
+
+                // 회전 애니메이션
+                this.time.delayedCall(500, () => {
+                    swordItems.forEach((item, index) => {
+                        const startAngle = (Math.PI * 2 / 5) * index;
+                        
+                        this.tweens.add({
+                            targets: item,
+                            angle: { from: startAngle, to: startAngle + Math.PI * 6 },
+                            duration: 1500,
+                            ease: 'Cubic.easeIn',
+                            onUpdate: (tween) => {
+                                const currentAngle = item.angle;
+                                item.graphic.x = centerX + Math.cos(currentAngle) * radius;
+                                item.graphic.y = centerY + Math.sin(currentAngle) * radius;
+                                item.text.x = centerX + Math.cos(currentAngle) * radius;
+                                item.text.y = centerY + Math.sin(currentAngle) * radius;
+                            }
+                        });
+                    });
+
+                    // 결과 표시
+                    this.time.delayedCall(1500, () => {
+                        this.showSynthesisResult(tier, isSuccess, swordItems, centerX, centerY, nextTierData, slotBox);
+                    });
+                });
+            }
+
+            showSynthesisResult(tier, isSuccess, swordItems, centerX, centerY, nextTierData, slotBox) {
+                const { width, height } = this.scale;
+                
+                let remainCount = 0;
+                
+                // 중앙으로 모으기
+                swordItems.forEach((item, index) => {
+                    this.tweens.add({
+                        targets: [item.graphic, item.text],
+                        x: centerX,
+                        y: centerY,
+                        scale: index === 0 ? 1.5 : 0,
+                        alpha: index === 0 ? 1 : 0,
+                        duration: 500,
+                        ease: 'Power2',
+                        onComplete: () => {
+                            if (index !== 0) {
+                                item.graphic.destroy();
+                                item.text.destroy();
+                            }
+                        }
+                    });
+                });
+
+                this.time.delayedCall(500, () => {
+                    if (isSuccess) {
+                        // 성공 - 칼 색상 변경
+                        if (swordItems[0] && swordItems[0].graphic) {
+                            swordItems[0].graphic.setFillStyle(nextTierData.color);
+                        }
+                        
+                        // 성공 아이콘
+                        const successIcon = this.add.text(centerX, centerY - 50, '✨', {
+                            fontSize: '32px'
+                        }).setOrigin(0.5).setAlpha(0);
+
+                        this.tweens.add({
+                            targets: successIcon,
+                            alpha: 1,
+                            scale: { from: 0.5, to: 1.5 },
+                            duration: 400,
+                            yoyo: true,
+                            onComplete: () => successIcon.destroy()
+                        });
+                    } else {
+                        // 실패 - 원래 색상 유지하고 실패 표시
+                        remainCount = Phaser.Math.Between(1, 4);
+                        
+                        const failIcon = this.add.text(centerX, centerY - 50, '💥', {
+                            fontSize: '32px'
+                        }).setOrigin(0.5).setAlpha(0);
+
+                        const failText = this.add.text(centerX, centerY + 60, '합성 실패!', {
+                            fontSize: '24px',
+                            fill: '#ff4444',
+                            fontStyle: 'bold'
+                        }).setOrigin(0.5).setAlpha(0);
+
+                        const remainText = this.add.text(centerX, centerY + 90, `${remainCount}개 남음`, {
+                            fontSize: '20px',
+                            fill: '#ffaa00',
+                            fontStyle: 'bold'
+                        }).setOrigin(0.5).setAlpha(0);
+
+                        this.tweens.add({
+                            targets: failIcon,
+                            alpha: 1,
+                            scale: { from: 0.5, to: 1.5 },
+                            duration: 400,
+                            yoyo: true,
+                            onComplete: () => failIcon.destroy()
+                        });
+
+                        this.tweens.add({
+                            targets: [failText, remainText],
+                            alpha: 1,
+                            duration: 400,
+                            delay: 300
+                        });
+                    }
+
+                    // 화면 클릭으로 수집
+                    const clickZone = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0)
+                        .setInteractive({ useHandCursor: true });
+
+                    clickZone.on('pointerdown', () => {
+                        // 실제 인벤토리에서 5개 제거
+                        let removed = 0;
+                        gameData.inventory = gameData.inventory.filter(item => {
+                            if (item.tier === tier && removed < 5) {
+                                removed++;
+                                return false;
+                            }
+                            return true;
+                        });
+                        
+                        if (isSuccess) {
+                            // 성공 시 상위 아이템 1개 추가
+                            gameData.inventory.push({ type: 'sword', tier: tier + 1 });
+                        } else {
+                            // 실패 시 원래 등급 아이템 n개 추가
+                            for (let i = 0; i < remainCount; i++) {
+                                gameData.inventory.push({ type: 'sword', tier: tier });
+                            }
+                        }
+
+                        saveGameData();
+                        
+                        // 정리
+                        clickZone.destroy();
+                        swordItems.forEach(item => {
+                            if (item.graphic) item.graphic.destroy();
+                            if (item.text) item.text.destroy();
+                        });
+
+                        this.isSynthesizing = false;
+                        this.children.removeAll(true);
+                        this.openSynthesis();
+                    });
+                });
+            }
+
+        }
+
+        // ========================================
+        // 플레이 화면 Scene
+        // ========================================
+
+        class PlayScene extends Phaser.Scene {
+            constructor() {
+                super({ key: 'PlayScene' });
+            }
+
+            create() {
+                const { width, height } = this.scale;
+
+                this.add.rectangle(width / 2, height / 2, width, height, 0x2a2a3e);
+
+                const stats = this.calculateStats();
+                
+                this.playerMaxHp = 100;
+                this.playerHp = 100;
+                this.playerPower = stats.power;
+
+                this.sessionInventory = [];
+
+                this.player = this.add.circle(width / 2, height / 2, 20, 0xffffff);
+                
+                this.physics.add.existing(this.player);
+                this.player.body.setCollideWorldBounds(true);
+                this.player.body.setCircle(20);
+                this.player.body.setBounce(0);
+
+                this.sword = this.add.rectangle(0, 0, 40, 10, 0xffff00);
+                this.sword.visible = false;
+                
+                this.updateSwordColor();
+
+                this.swordCooldown = 0;
+                this.swordCooldownMax = 1000;
+
+                this.cursors = this.input.keyboard.createCursorKeys();
+                
+                this.wasd = this.input.keyboard.addKeys({
+                    up: Phaser.Input.Keyboard.KeyCodes.W,
+                    down: Phaser.Input.Keyboard.KeyCodes.S,
+                    left: Phaser.Input.Keyboard.KeyCodes.A,
+                    right: Phaser.Input.Keyboard.KeyCodes.D
+                });
+                
+                this.input.on('pointerdown', (pointer) => {
+                    this.swingSword(pointer.x, pointer.y);
+                });
+
+                this.wave = 1;
+                this.monstersKilled = 0;
+                this.monsters = this.physics.add.group();
+                this.droppedItems = this.physics.add.group();
+
+                this.monsterCounts = {};
+
+                this.waveText = this.add.text(width / 2, 20, `Wave ${this.wave}`, {
+                    fontSize: '28px',
+                    fill: '#fff',
+                    padding: { top: 7 }
+                }).setOrigin(0.5).setScrollFactor(0);
+
+                this.hpText = this.add.text(20, 20, `HP: ${this.playerHp}/${this.playerMaxHp}`, {
+                    fontSize: '20px',
+                    fill: '#00ff00',
+                    padding: { top: 5 }
+                }).setScrollFactor(0);
+
+                this.statsText = this.add.text(20, 50, `공격력: ${this.playerPower}`, {
+                    fontSize: '16px',
+                    fill: '#ffff00',
+                    padding: { top: 4 }
+                }).setScrollFactor(0);
+
+                this.cooldownText = this.add.text(20, 75, `쿨다운: 준비`, {
+                    fontSize: '16px',
+                    fill: '#00ff00',
+                    padding: { top: 4 }
+                }).setScrollFactor(0);
+
+                this.playerHpBarBg = this.add.rectangle(0, 0, 44, 6, 0x333333)
+                    .setOrigin(0.5, 0);
+                
+                this.playerHpBar = this.add.rectangle(0, 0, 40, 4, 0x00ff00)
+                    .setOrigin(0.5, 0);
+
+                this.createMonsterCounter();
+
+                this.spawnWave();
+
+                this.time.addEvent({
+                    delay: 1000,
+                    callback: () => {
+                        if (this.playerHp < this.playerMaxHp) {
+                            this.playerHp += 1;
+                            this.updateHealthBar();
+                        }
+                    },
+                    loop: true
+                });
+
+                this.physics.add.collider(
+                    this.player,
+                    this.monsters,
+                    this.onPlayerMonsterCollide,
+                    null,
+                    this
+                );
+
+                this.physics.add.overlap(
+                    this.player,
+                    this.droppedItems,
+                    this.collectItem,
+                    null,
+                    this
+                );
+
+                this.physics.add.collider(this.monsters, this.monsters);
+
+                if (gameData.showController) {
+                    this.createMobileController();
+                }
+
+                // 리사이즈 대응
+                this.scale.on('resize', this.handleResize, this);
+            }
+
+            handleResize(gameSize) {
+                const { width, height } = gameSize;
+                
+                // UI 요소 재배치
+                if (this.waveText) {
+                    this.waveText.setPosition(width / 2, 20);
+                }
+                
+                if (this.counterBg) {
+                    this.counterBg.setPosition(width - 60, 70);
+                }
+            }
+
+            createMonsterCounter() {
+                const { width, height } = this.scale;
+
+                this.counterBg = this.add.rectangle(width - 60, 70, 110, 140, 0x000000, 0.7)
+                    .setScrollFactor(0);
+                
+                this.counterTexts = {};
+                this.monsterCircles = {};
+                
+                let activeTooltip = null;
+                
+                const startY = 15;
+                const spacing = 24;
+                
+                for (let tier = 1; tier <= 5; tier++) {
+                    const monsterData = MONSTER_STATS[tier - 1];
+                    const y = startY + (tier - 1) * spacing;
+                    
+                    const circle = this.add.circle(width - 105, y, 10, monsterData.color)
+                        .setInteractive({ useHandCursor: true })
+                        .setScrollFactor(0);
+                    
+                    this.monsterCircles[tier] = circle;
+                    
+                    const countText = this.add.text(width - 85, y, `x0`, {
+                        fontSize: '16px',
+                        fill: '#fff'
+                    }).setOrigin(0, 0.5)
+                      .setScrollFactor(0);
+                    
+                    this.counterTexts[tier] = countText;
+                    
+                    const dropRates = DROP_RATES[tier];
+                    let dropInfo = `${monsterData.name} 몬스터\n`;
+                    dropInfo += `체력: ${monsterData.hp}\n`;
+                    dropInfo += `데미지: ${monsterData.power}\n\n`;
+                    dropInfo += `드롭 확률:\n`;
+                    dropRates.forEach(drop => {
+                        if (drop.tier === 0) {
+                            const percent = (drop.rate * 100).toFixed(0);
+                            dropInfo += `드롭 없음: ${percent}%\n`;
+                        } else {
+                            const itemName = ITEM_STATS.sword[drop.tier - 1].name;
+                            const percent = (drop.rate * 100).toFixed(0);
+                            dropInfo += `${itemName}: ${percent}%\n`;
+                        }
+                    });
+                    
+                    circle.on('pointerover', () => {
+                        if (activeTooltip) {
+                            activeTooltip.bg.destroy();
+                            activeTooltip.text.destroy();
+                        }
+                        
+                        const lines = dropInfo.split('\n').length;
+                        const tooltipHeight = 10 + lines * 18;
+                        
+                        let tooltipY = y;
+                        let tooltipX = width - 250;
+                        
+                        if (y - tooltipHeight / 2 < 10) {
+                            tooltipY = y + tooltipHeight / 2 + 20;
+                        } else if (y + tooltipHeight / 2 > 790) {
+                            tooltipY = y - tooltipHeight / 2 - 20;
+                        }
+                        
+                        const tooltipBg = this.add.rectangle(tooltipX, tooltipY, 160, tooltipHeight, 0x000000, 0.95)
+                            .setScrollFactor(0);
+                        tooltipBg.setStrokeStyle(2, monsterData.color);
+                        
+                        const tooltipText = this.add.text(tooltipX, tooltipY, dropInfo, {
+                            fontSize: '13px',
+                            fill: '#ffffff',
+                            align: 'left',
+                            lineSpacing: 2
+                        }).setOrigin(0.5)
+                          .setScrollFactor(0);
+                        
+                        activeTooltip = { bg: tooltipBg, text: tooltipText };
+                    });
+                    
+                    circle.on('pointerout', () => {
+                        if (activeTooltip) {
+                            activeTooltip.bg.destroy();
+                            activeTooltip.text.destroy();
+                            activeTooltip = null;
+                        }
+                    });
+                }
+            }
+
+            updateMonsterCounter() {
+                const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+                
+                this.monsters.children.entries.forEach(monster => {
+                    if (monster.active) {
+                        counts[monster.tier]++;
+                    }
+                });
+                
+                // 각 등급별로 0마리면 숨기고, 1마리 이상이면 표시
+                for (let tier = 1; tier <= 5; tier++) {
+                    const count = counts[tier];
+                    
+                    if (count === 0) {
+                        // 숨기기
+                        this.counterTexts[tier].setVisible(false);
+                        this.monsterCircles[tier].setVisible(false);
+                    } else {
+                        // 보이기
+                        this.counterTexts[tier].setVisible(true);
+                        this.monsterCircles[tier].setVisible(true);
+                        this.counterTexts[tier].setText(`x${count}`);
+                    }
+                }
+            }
+
+            createMobileController() {
+                const { width, height } = this.scale;
+
+                const btnSize = 60;
+                const btnPadding = 70;
+                const baseX = 100;
+                const baseY = height - 150;
+
+                this.upBtn = this.add.rectangle(baseX, baseY - btnPadding, btnSize, btnSize, 0x444444, 0.7)
+                    .setInteractive()
+                    .setScrollFactor(0);
+                this.add.text(baseX, baseY - btnPadding, '▲', {
+                    fontSize: '24px',
+                    fill: '#fff'
+                }).setOrigin(0.5).setScrollFactor(0);
+
+                this.downBtn = this.add.rectangle(baseX, baseY + btnPadding, btnSize, btnSize, 0x444444, 0.7)
+                    .setInteractive()
+                    .setScrollFactor(0);
+                this.add.text(baseX, baseY + btnPadding, '▼', {
+                    fontSize: '24px',
+                    fill: '#fff'
+                }).setOrigin(0.5).setScrollFactor(0);
+
+                this.leftBtn = this.add.rectangle(baseX - btnPadding, baseY, btnSize, btnSize, 0x444444, 0.7)
+                    .setInteractive()
+                    .setScrollFactor(0);
+                this.add.text(baseX - btnPadding, baseY, '◀', {
+                    fontSize: '24px',
+                    fill: '#fff'
+                }).setOrigin(0.5).setScrollFactor(0);
+
+                this.rightBtn = this.add.rectangle(baseX + btnPadding, baseY, btnSize, btnSize, 0x444444, 0.7)
+                    .setInteractive()
+                    .setScrollFactor(0);
+                this.add.text(baseX + btnPadding, baseY, '▶', {
+                    fontSize: '24px',
+                    fill: '#fff'
+                }).setOrigin(0.5).setScrollFactor(0);
+
+                this.attackBtn = this.add.circle(width - 100, height - 120, 50, 0xff0000, 0.7)
+                    .setInteractive()
+                    .setScrollFactor(0);
+                this.add.text(width - 100, height - 120, '⚔', {
+                    fontSize: '32px',
+                    fill: '#fff'
+                }).setOrigin(0.5).setScrollFactor(0);
+
+                this.attackBtn.on('pointerdown', () => {
+                    const angle = this.player.body.velocity.angle() || 0;
+                    const targetX = this.player.x + Math.cos(angle) * 100;
+                    const targetY = this.player.y + Math.sin(angle) * 100;
+                    this.swingSword(targetX, targetY);
+                });
+
+                this.mobileInput = {
+                    up: false,
+                    down: false,
+                    left: false,
+                    right: false
+                };
+
+                this.upBtn.on('pointerdown', () => { this.mobileInput.up = true; });
+                this.upBtn.on('pointerup', () => { this.mobileInput.up = false; });
+                this.upBtn.on('pointerout', () => { this.mobileInput.up = false; });
+
+                this.downBtn.on('pointerdown', () => { this.mobileInput.down = true; });
+                this.downBtn.on('pointerup', () => { this.mobileInput.down = false; });
+                this.downBtn.on('pointerout', () => { this.mobileInput.down = false; });
+
+                this.leftBtn.on('pointerdown', () => { this.mobileInput.left = true; });
+                this.leftBtn.on('pointerup', () => { this.mobileInput.left = false; });
+                this.leftBtn.on('pointerout', () => { this.mobileInput.left = false; });
+
+                this.rightBtn.on('pointerdown', () => { this.mobileInput.right = true; });
+                this.rightBtn.on('pointerup', () => { this.mobileInput.right = false; });
+                this.rightBtn.on('pointerout', () => { this.mobileInput.right = false; });
+            }
+
+            calculateStats() {
+                let power = 0; // 기본 데미지 0
+
+                if (gameData.equipped.sword) {
+                    power += ITEM_STATS.sword[gameData.equipped.sword - 1].power;
+                }
+
+                return { power };
+            }
+
+            updateHealthBar() {
+                this.hpText.setText(`HP: ${this.playerHp}/${this.playerMaxHp}`);
+                
+                const hpPercent = this.playerHp / this.playerMaxHp;
+                this.playerHpBar.width = 40 * hpPercent;
+                
+                if (hpPercent > 0.6) {
+                    this.playerHpBar.setFillStyle(0x00ff00);
+                    this.hpText.setColor('#00ff00');
+                } else if (hpPercent > 0.3) {
+                    this.playerHpBar.setFillStyle(0xffff00);
+                    this.hpText.setColor('#ffff00');
+                } else {
+                    this.playerHpBar.setFillStyle(0xff0000);
+                    this.hpText.setColor('#ff0000');
+                }
+            }
+
+            updateSwordColor() {
+                if (gameData.equipped.sword) {
+                    const swordColor = ITEM_STATS.sword[gameData.equipped.sword - 1].color;
+                    this.sword.setFillStyle(swordColor);
+                } else {
+                    this.sword.setFillStyle(0xffff00);
+                }
+            }
+
+            update(time, delta) {
+                const speed = 200;
+                this.player.body.setVelocity(0);
+
+                this.playerHpBarBg.x = this.player.x;
+                this.playerHpBarBg.y = this.player.y - 30;
+                this.playerHpBar.x = this.player.x;
+                this.playerHpBar.y = this.player.y - 30 + 1;
+
+                if (this.cursors.left.isDown || this.wasd.left.isDown) {
+                    this.player.body.setVelocityX(-speed);
+                } else if (this.cursors.right.isDown || this.wasd.right.isDown) {
+                    this.player.body.setVelocityX(speed);
+                }
+
+                if (this.cursors.up.isDown || this.wasd.up.isDown) {
+                    this.player.body.setVelocityY(-speed);
+                } else if (this.cursors.down.isDown || this.wasd.down.isDown) {
+                    this.player.body.setVelocityY(speed);
+                }
+
+                if (gameData.showController && this.mobileInput) {
+                    if (this.mobileInput.left) {
+                        this.player.body.setVelocityX(-speed);
+                    } else if (this.mobileInput.right) {
+                        this.player.body.setVelocityX(speed);
+                    }
+
+                    if (this.mobileInput.up) {
+                        this.player.body.setVelocityY(-speed);
+                    } else if (this.mobileInput.down) {
+                        this.player.body.setVelocityY(speed);
+                    }
+                }
+
+                if (this.swordCooldown > 0) {
+                    this.swordCooldown -= delta;
+                    const cooldownPercent = Math.ceil((this.swordCooldown / this.swordCooldownMax) * 100);
+                    this.cooldownText.setText(`쿨다운: ${Math.max(0, cooldownPercent)}%`);
+                    this.cooldownText.setColor('#ff0000');
+                } else {
+                    if (gameData.devMode) {
+                        this.cooldownText.setText(`쿨다운: DEV 모드`);
+                        this.cooldownText.setColor('#00ff00');
+                    } else {
+                        this.cooldownText.setText(`쿨다운: 준비`);
+                        this.cooldownText.setColor('#00ff00');
+                    }
+                }
+
+                this.monsters.children.entries.forEach(monster => {
+                    if (monster.active) {
+                        const distance = Phaser.Math.Distance.Between(
+                            this.player.x, 
+                            this.player.y, 
+                            monster.x, 
+                            monster.y
+                        );
+                        
+                        const aggroRange = 170;
+                        
+                        if (distance <= aggroRange) {
+                            monster.aggro = true;
+                        }
+                        
+                        if (monster.aggro) {
+                            this.physics.moveToObject(monster, this.player, 50 + this.wave * 5);
+                        }
+                    }
+                    
+                    if (monster.hpBar) {
+                        monster.hpBar.x = monster.x;
+                        monster.hpBar.y = monster.y - monster.body.radius - 10;
+                    }
+                });
+
+                this.updateMonsterCounter();
+            }
+
+            spawnWave() {
+                this.monstersKilled = 0;
+                
+                const monstersToSpawn = Phaser.Math.Between(5, 15);
+                this.totalMonstersInWave = monstersToSpawn;
+
+                for (let i = 0; i < monstersToSpawn; i++) {
+                    this.time.delayedCall(i * 500, () => {
+                        this.spawnMonster();
+                    });
+                }
+            }
+
+            spawnMonster() {
+                const x = Phaser.Math.Between(50, 1150);
+                const y = Phaser.Math.Between(50, 750);
+                
+                const spawnRates = getWaveSpawnRate(this.wave);
+                const tier = selectTierByRate(spawnRates);
+                const monsterData = MONSTER_STATS[tier - 1];
+                
+                const monster = this.add.circle(x, y, monsterData.size, monsterData.color);
+                this.physics.add.existing(monster);
+                monster.body.setCircle(monsterData.size);
+                monster.body.setBounce(0);
+                monster.body.setImmovable(false);
+
+                monster.hp = monsterData.hp;
+                monster.maxHp = monsterData.hp;
+                monster.power = monsterData.power;
+                monster.tier = tier;
+                monster.lastHitTime = 0;
+                monster.aggro = false;
+
+                this.monsters.add(monster);
+
+                const hpBarWidth = monsterData.size * 2;
+                monster.hpBar = this.add.rectangle(x, y - monsterData.size - 10, hpBarWidth, 4, 0x00ff00);
+            }
+
+            swingSword(targetX, targetY) {
+                if (!gameData.devMode && this.swordCooldown > 0) {
+                    return;
+                }
+
+                if (!gameData.devMode) {
+                    this.swordCooldown = this.swordCooldownMax;
+                }
+
+                this.updateSwordColor();
+                
+                this.sword.visible = true;
+                const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, targetX, targetY);
+                
+                this.sword.x = this.player.x + Math.cos(angle) * 40;
+                this.sword.y = this.player.y + Math.sin(angle) * 40;
+                this.sword.rotation = angle;
+
+                this.monsters.children.entries.forEach(monster => {
+                    if (monster.active) {
+                        const dist = Phaser.Math.Distance.Between(this.sword.x, this.sword.y, monster.x, monster.y);
+                        if (dist < 40) {
+                            this.damageMonster(monster);
+                        }
+                    }
+                });
+
+                this.time.delayedCall(100, () => {
+                    this.sword.visible = false;
+                });
+            }
+
+            damageMonster(monster) {
+                monster.hp -= this.playerPower;
+                monster.aggro = true;
+                
+                const hpPercent = monster.hp / monster.maxHp;
+                const monsterData = MONSTER_STATS[monster.tier - 1];
+                const hpBarWidth = monsterData.size * 2;
+                monster.hpBar.width = hpBarWidth * hpPercent;
+                monster.hpBar.fillColor = hpPercent > 0.5 ? 0x00ff00 : hpPercent > 0.25 ? 0xffff00 : 0xff0000;
+
+                if (monster.hp <= 0) {
+                    this.killMonster(monster);
+                }
+            }
+
+            killMonster(monster) {
+                const dropRates = DROP_RATES[monster.tier];
+                const droppedTier = selectTierByRate(dropRates);
+                
+                if (droppedTier !== 0) {
+                    this.dropItem(monster.x, monster.y, droppedTier);
+                }
+
+                if (monster.hpBar) {
+                    monster.hpBar.destroy();
+                }
+                monster.destroy();
+
+                this.monstersKilled++;
+                
+                if (this.monstersKilled >= this.totalMonstersInWave) {
+                    this.wave++;
+                    this.waveText.setText(`Wave ${this.wave}`);
+                    
+                    if (this.wave > gameData.highestWave) {
+                        gameData.highestWave = this.wave;
+                    }
+
+                    this.time.delayedCall(2000, () => {
+                        this.spawnWave();
+                    });
+                }
+            }
+
+            dropItem(x, y, tier) {
+                const itemData = ITEM_STATS.sword[tier - 1];
+                
+                const item = this.add.rectangle(x, y, 20, 6, itemData.color);
+                item.setRotation(0.785);
+                this.physics.add.existing(item);
+                item.body.setSize(20, 6);
+                
+                item.itemTier = tier;
+                item.itemType = 'sword';
+                
+                this.tweens.add({
+                    targets: item,
+                    scale: { from: 1, to: 1.2 },
+                    duration: 500,
+                    yoyo: true,
+                    repeat: -1
+                });
+
+                this.tweens.add({
+                    targets: item,
+                    rotation: item.rotation + Math.PI * 2,
+                    duration: 2000,
+                    repeat: -1
+                });
+
+                this.droppedItems.add(item);
+            }
+
+            collectItem(player, item) {
+                this.sessionInventory.push({ 
+                    type: item.itemType, 
+                    tier: item.itemTier 
+                });
+                
+                const itemData = ITEM_STATS.sword[item.itemTier - 1];
+                const text = this.add.text(item.x, item.y - 30, `+${itemData.name}`, {
+                    fontSize: '18px',
+                    fill: '#' + itemData.color.toString(16).padStart(6, '0'),
+                    fontStyle: 'bold'
+                }).setOrigin(0.5);
+
+                this.tweens.add({
+                    targets: text,
+                    y: text.y - 50,
+                    alpha: 0,
+                    duration: 1000,
+                    onComplete: () => {
+                        text.destroy();
+                    }
+                });
+
+                item.destroy();
+            }
+
+            onPlayerMonsterCollide(player, monster) {
+                const now = this.time.now;
+
+                if (now - monster.lastHitTime < 100) return;
+
+                monster.lastHitTime = now;
+                monster.aggro = true;
+                this.hitPlayer(monster);
+            }
+
+            hitPlayer(monster) {
+                const damage = monster.power;
+                this.playerHp -= damage;
+                this.updateHealthBar();
+
+                this.cameras.main.shake(100, 0.01);
+
+                if (this.playerHp <= 0) {
+                    gameData.inventory = gameData.inventory.concat(this.sessionInventory);
+                    saveGameData();
+                    this.scene.start('GameOverScene', { wave: this.wave, itemsCollected: this.sessionInventory.length });
+                }
+            }
+        }
+
+        // ========================================
+        // 게임 오버 Scene
+        // ========================================
+
+        class GameOverScene extends Phaser.Scene {
+            constructor() {
+                super({ key: 'GameOverScene' });
+            }
+
+            init(data) {
+                this.finalWave = data.wave;
+                this.itemsCollected = data.itemsCollected || 0;
+            }
+
+            create() {
+                const { width, height } = this.scale;
+
+                this.add.rectangle(width / 2, height / 2, width, height, 0x000000);
+
+                this.add.text(width / 2, height * 0.3125, '💀 게임 오버 💀', {
+                    fontSize: '56px',
+                    fill: '#ff0000'
+                }).setOrigin(0.5);
+
+                this.add.text(width / 2, height * 0.4625, `도달 웨이브: ${this.finalWave}`, {
+                    fontSize: '28px',
+                    fill: '#fff'
+                }).setOrigin(0.5);
+
+                this.add.text(width / 2, height * 0.5375, `획득 아이템: ${this.itemsCollected}개`, {
+                    fontSize: '24px',
+                    fill: '#ffaa00'
+                }).setOrigin(0.5);
+
+                const btn = this.add.rectangle(width / 2, height * 0.6625, 300, 70, 0x00ff00)
+                    .setInteractive({ useHandCursor: true });
+                
+                this.add.text(width / 2, height * 0.6625, '메인 화면으로', {
+                    fontSize: '28px',
+                    fill: '#000'
+                }).setOrigin(0.5);
+
+                btn.on('pointerdown', () => {
+                    this.scene.start('MainScene');
+                });
+
+                // 리사이즈 대응
+                this.scale.on('resize', this.handleResize, this);
+            }
+
+            handleResize(gameSize) {
+                // 필요시 UI 재배치
+            }
+        }
+
+        // ========================================
+        // Phaser 게임 설정
+        // ========================================
+
+        const config = {
+            type: Phaser.AUTO,
+            width: 1200,
+            height: 800,
+            parent: 'game-container',
+            scale: {
+                mode: Phaser.Scale.FIT,
+                autoCenter: Phaser.Scale.CENTER_BOTH
+            },
+            physics: {
+                default: 'arcade',
+                arcade: {
+                    gravity: { y: 0 },
+                    debug: false
+                }
+            },
+            scene: [MainScene, PlayScene, GameOverScene]
+        };
+
+        const game = new Phaser.Game(config);
+    </script>
+</body>
+</html>
